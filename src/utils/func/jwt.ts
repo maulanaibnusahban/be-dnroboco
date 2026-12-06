@@ -1,40 +1,32 @@
 import jwt from 'jsonwebtoken'
-import * as dotenv from 'dotenv'
-import { ITokenPayload } from '../types/types'
+import { config } from '../../config/env'
+import { AUTH_ROLES, ITokenPayload, Role } from '../types/types'
 
-dotenv.config()
+const issuer = 'dn-roboco'
 
-const SECRET_TOKEN = process.env.JWT_SECRET as string
-
-export const generateToken = (payload: ITokenPayload): string => {
-    return jwt.sign(payload, SECRET_TOKEN, {
-        expiresIn: '7d',
+export function generateToken(payload: ITokenPayload): string {
+    return jwt.sign(payload, config.jwtSecret, {
         algorithm: 'HS256',
+        expiresIn: '8h',
+        issuer,
+        audience: 'dn-roboco-api',
     })
 }
 
-export const verifyToken = (token: string): ITokenPayload => {
-    return jwt.verify(token, SECRET_TOKEN) as ITokenPayload
-}
-
-export const generateResetToken = (email: string): string => {
-    return jwt.sign({ email }, SECRET_TOKEN, {
-        expiresIn: '15m',
-        algorithm: 'HS256',
+export function verifyToken(token: string): ITokenPayload {
+    const payload = jwt.verify(token, config.jwtSecret, {
+        algorithms: ['HS256'],
+        issuer,
+        audience: 'dn-roboco-api',
     })
-}
-
-export const verifyResetToken = (token: string): string | null => {
-    try {
-        const decode = jwt.verify(token, SECRET_TOKEN) as { email: string }
-        return decode.email
-    } catch (error) {
-        if (error instanceof jwt.TokenExpiredError) {
-            throw new Error('token expired')
-        } else if (error instanceof jwt.JsonWebTokenError) {
-            throw new Error('invalid token')
-        } else {
-            throw new Error('token verification failed')
-        }
+    if (
+        typeof payload === 'string' ||
+        typeof payload.uid !== 'string' || !payload.uid ||
+        typeof payload.name !== 'string' ||
+        typeof payload.email !== 'string' ||
+        !AUTH_ROLES.includes(payload.role)
+    ) {
+        throw new jwt.JsonWebTokenError('Invalid access token claims')
     }
+    return { uid: payload.uid, name: payload.name, email: payload.email, role: payload.role as Role }
 }

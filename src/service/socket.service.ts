@@ -1,11 +1,12 @@
 import { Server as HttpServer } from 'http'
 import { Server, Socket } from 'socket.io'
+import { config } from '../config/env'
 
 export let io: Server | null = null
 
 export const setupSocket = (server: HttpServer) => {
     io = new Server(server, {
-        cors: { origin: '*' },
+        cors: { origin: config.frontendOrigins },
     })
 
     io.on('connection', (socket: Socket) => {

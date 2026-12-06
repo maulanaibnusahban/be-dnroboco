@@ -1,101 +1,86 @@
-import { generateResetToken, generateToken, verifyResetToken } from '../utils/func/jwt'
-import { createUser, getUserByEmail, updatePasswordUser, updateResetTokenUser } from './global/user.service'
-import { comparePassword } from '../utils/func/global'
-import { ILoginTeamInput, ILoginUserInput, IRegisterUserInput, IResponseLogin } from './../utils/types/auth'
-import { sendForgotPasswordEmail } from '../utils/func/mailer'
-import * as dotenv from 'dotenv'
-import { getTeamByNameService } from './teams.service'
+import { createHash, randomBytes } from 'node:crypto'
+import { config } from '../config/env'
+import { prisma } from '../config/prisma'
+import { generateToken } from '../utils/func/jwt'
+import { createUser, getUserByEmail } from './global/user.service'
+import { comparePassword, hashPassword } from '../utils/func/global'
+import { HttpError } from '../utils/func/http-error'
+import { ILoginTeamInput, ILoginUserInput, IRegisterUserInput, IResponseLogin } from '../utils/types/auth'
+import { canSendMail, sendForgotPasswordEmail } from '../utils/func/mailer'
+import { StatusCode } from '../utils/types/types'
 
-dotenv.config()
+const digestResetToken = (token: string, participant: boolean) =>
+    createHash('sha256').update(participant ? 'team:' + token : token).digest('hex')
 
-export const registerService = async (data: IRegisterUserInput) => {
+const teamCredentials = { uid: true, email: true, name: true, password: true } as const
+
+async function findAccountByEmail(email: string) {
+    const staff = await getUserByEmail(email)
+    if (staff) return staff
+
+    const team = await prisma.team.findUnique({ where: { email }, select: teamCredentials })
+    return team ? { ...team, role: 'PARTICIPANT' as const } : null
+}
+
+export const registerService = (data: IRegisterUserInput) => createUser(data)
+
+export async function loginUser(data: ILoginUserInput): Promise<IResponseLogin> {
+    const account = await findAccountByEmail(data.email)
+    if (!account || !(await comparePassword(data.password, account.password))) {
+        throw new HttpError(StatusCode.UNAUTHORIZED, 'Email atau password tidak valid.')
+    }
+
+    const { uid, email, name, role } = account
+    return { access_token: generateToken({ uid, email, name, role }) }
+}
+
+export async function loginTeam(data: ILoginTeamInput): Promise<IResponseLogin> {
+    const team = await prisma.team.findUnique({ where: { name: data.name }, select: teamCredentials })
+    if (!team || !(await comparePassword(data.password, team.password))) {
+        throw new HttpError(StatusCode.UNAUTHORIZED, 'Nama tim atau password tidak valid.')
+    }
+
+    return { access_token: generateToken({ uid: team.uid, email: team.email, name: team.name, role: 'PARTICIPANT' }) }
+}
+
+export async function forgotPasswordService(email: string) {
+    if (!canSendMail()) {
+        throw new HttpError(StatusCode.SERVICE_UNAVAILABLE, 'Layanan email belum tersedia.')
+    }
+
+    const account = await findAccountByEmail(email)
+    if (!account) return
+
+    const participant = account.role === 'PARTICIPANT'
+    const token = randomBytes(32).toString('base64url')
+    const resetToken = digestResetToken(token, participant)
+    const resetTokenExpiresAt = new Date(Date.now() + 15 * 60 * 1000)
+    const resetLink = new URL('/auth/reset-password', config.frontendUrl)
+    resetLink.searchParams.set('token', token)
+
+    const where = { uid: account.uid }
+    const data = { resetToken, resetTokenExpiresAt }
+    const update = participant
+        ? await prisma.team.updateMany({ where, data })
+        : await prisma.user.updateMany({ where, data })
+    if (!update.count) return
+
     try {
-        const existUser = await getUserByEmail(data.email)
-        if (existUser) throw new Error('User Exist')
-
-        const user = await createUser(data)
-        if (!user) throw new Error('Failed to create user')
-
-        return user
+        await sendForgotPasswordEmail(account.email, resetLink.toString())
     } catch (error) {
-        console.log(error)
-        throw new Error('Failed to register user')
+        const clear = { where: { uid: account.uid, resetToken }, data: { resetToken: null, resetTokenExpiresAt: null } }
+        if (participant) await prisma.team.updateMany(clear)
+        else await prisma.user.updateMany(clear)
+        console.error('[Mail] Failed to deliver password reset email', error instanceof Error ? error.name : 'Unknown error')
     }
 }
 
-export const loginUser = async (data: ILoginUserInput): Promise<IResponseLogin> => {
-    const user = await getUserByEmail(data.email)
+export async function resetPasswordService(newPassword: string, token: string) {
+    const data = { password: await hashPassword(newPassword), resetToken: null, resetTokenExpiresAt: null }
+    const resetTokenExpiresAt = { gt: new Date() }
+    const staff = await prisma.user.updateMany({ where: { resetToken: digestResetToken(token, false), resetTokenExpiresAt }, data })
+    if (staff.count) return
 
-    if (!user || !user.password) throw new Error('user not found or password not set!')
-
-    const isPasswordMatch = await comparePassword(data.password, user.password)
-    if (!isPasswordMatch) throw new Error('Invalid Password')
-
-    const payload = {
-        uid: user.uid,
-        email: user.email,
-        name: user.name,
-    }
-
-    const token = generateToken(payload)
-
-    return {
-        access_token: token,
-    }
-}
-
-export const forgotPasswordService = async (email: string) => {
-    const user = await getUserByEmail(email)
-
-    if (!user) throw new Error('User not found!')
-
-    const token = generateResetToken(email)
-    const resetLink = `${process.env.URL_FRONTEND}/auth/reset-password?token=${token}`
-
-    try {
-        await updateResetTokenUser(email, token)
-
-        await sendForgotPasswordEmail(email, resetLink)
-
-        return { message: 'A password reset link has been sent to your email address.' }
-    } catch (error) {
-        console.error(`Failed to process forgot for ${email}: `, error)
-        throw new Error('Failed to send password reset email. Please try again later.')
-    }
-}
-
-export const resetPasswordService = async (newPassword: string, token: string) => {
-    const email = verifyResetToken(token)
-    const user = await getUserByEmail(email as string)
-
-    if (user?.resetToken !== token) throw new Error('Token tidak valid atau kadaluarsa')
-
-    await updatePasswordUser(email as string, newPassword).then(() => {
-        return updateResetTokenUser(email as string, null)
-    })
-
-    return
-}
-
-export const loginTeam = async (data: ILoginTeamInput): Promise<IResponseLogin> => {
-    const user = await getTeamByNameService(data.name)
-
-    console.log(user)
-
-    if (!user || !user.name) throw new Error('user not found or password not set!')
-
-    const isPasswordMatch = await comparePassword(data.password, user.password)
-    if (!isPasswordMatch) throw new Error('Invalid Password')
-
-    const payload = {
-        uid: user.uid,
-        email: user.email,
-        name: user.name,
-    }
-
-    const token = generateToken(payload)
-
-    return {
-        access_token: token,
-    }
+    const team = await prisma.team.updateMany({ where: { resetToken: digestResetToken(token, true), resetTokenExpiresAt }, data })
+    if (!team.count) throw new HttpError(StatusCode.UNAUTHORIZED, 'Token tidak valid atau kedaluwarsa.')
 }

@@ -1,60 +1,25 @@
-import { Request, Response } from 'express'
+import { RequestHandler } from 'express'
+import { z } from 'zod'
 import { sendResponse } from '../../utils/func/res'
+import { HttpError } from '../../utils/func/http-error'
 import { loginTeam, loginUser } from '../../service/auth.service'
 import { StatusCode } from '../../utils/types/types'
-import { ILoginTeamInput, ILoginUserInput } from '../../utils/types/auth'
 
-export const loginUserController = async (req: Request, res: Response) => {
-    try {
-        const data: ILoginUserInput = req.body
+const emailLogin = z.object({ email: z.email().max(191).transform((email) => email.toLowerCase()), password: z.string().min(1).max(512) })
+const teamLogin = z.object({ name: z.string().trim().min(1).max(191), password: z.string().min(1).max(512) })
 
-        if (!data.email || !data.password) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Email atau password harap di lengkapi!')
-            return
-        }
+export const loginUserController: RequestHandler = async (req, res) => {
+    const parsed = emailLogin.safeParse(req.body)
+    if (!parsed.success) throw new HttpError(StatusCode.BAD_REQUEST, 'Isi email dan password yang valid.')
 
-        const response = await loginUser(data)
-
-        sendResponse(res, StatusCode.SUCCESS, 'Login berhasil!', {
-            token: response.access_token,
-        })
-    } catch (error) {
-        const errorMessage = (error as Error).message
-        if (errorMessage.includes('user not found or password not set!')) {
-            sendResponse(res, StatusCode.NOT_FOUND, 'Pengguna tidak ditemukan atau password belum di set!')
-            return
-        } else if (errorMessage.includes('Invalid Password')) {
-            sendResponse(res, StatusCode.UNAUTHORIZED, 'Password tidak valid!')
-            return
-        }
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error')
-        console.error('Error login : ', error)
-    }
+    const { access_token: token } = await loginUser(parsed.data)
+    sendResponse(res, StatusCode.SUCCESS, 'Login berhasil.', { token })
 }
 
-export const loginTeamController = async (req: Request, res: Response) => {
-    try {
-        const data: ILoginTeamInput = req.body
+export const loginTeamController: RequestHandler = async (req, res) => {
+    const parsed = teamLogin.safeParse(req.body)
+    if (!parsed.success) throw new HttpError(StatusCode.BAD_REQUEST, 'Isi nama tim dan password yang valid.')
 
-        if (!data.password || !data.name) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Missing field username or password!')
-            return
-        }
-
-        const response = await loginTeam(data)
-        if (!response) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Failed login!')
-            return
-        }
-        sendResponse(res, StatusCode.SUCCESS, 'Login Succesfully!', response)
-    } catch (error) {
-        const errMessage = (error as Error).message
-
-        if (errMessage.includes('Invalid Password')) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Invalid Password!')
-            return
-        }
-        console.log(errMessage)
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error!')
-    }
+    const result = await loginTeam(parsed.data)
+    sendResponse(res, StatusCode.SUCCESS, 'Login berhasil.', result)
 }

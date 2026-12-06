@@ -7,5 +7,5 @@ node_modules
 
 /src/generated
 /uploads
-/prisma/migrations
 /dist
+/.dev-mail

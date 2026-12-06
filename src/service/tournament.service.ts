@@ -1,134 +1,105 @@
-import { prisma } from './../config/prisma'
-import { ICreateTournament, IUpdateSetting, IUpdateTournament } from '../utils/types/tour'
+import { Prisma } from '@prisma/client'
+import { prisma } from '../config/prisma'
+import { groupInclude, publicTeam } from './group.service'
+import { matchInclude, presentMatch } from './match.service'
+import { getTournamentResults, isLegacyGrandFinalReset } from './tournament-results.service'
 import { emitToTournament, io } from './socket.service'
+import { HttpError } from '../utils/func/http-error'
+import { StatusCode } from '../utils/types/types'
 
-export const createTournamentService = async (data: ICreateTournament) => {
-    const existTournament = await prisma.tournament.findUnique({
-        where: {
-            slug: data.slug,
-        },
+export const createTournamentService = async (data: Omit<Prisma.TournamentCreateInput, 'settings'>) => {
+    const tournament = await prisma.tournament.create({
+        data: { ...data, settings: { create: {} } },
+        include: { settings: true },
     })
-
-    if (existTournament) throw new Error('Tournament already exist')
-
-    return await prisma.$transaction(async (tx) => {
-        const turnament = await tx.tournament.create({
-            data: {
-                name: data.name,
-                slug: data.slug,
-                description: data.description ? data.description : null,
-                startDate: new Date(data.startDate),
-                endDate: data.endDate ? new Date(data.endDate) : null,
-                stageType: data.stageType,
-                playoffType: data?.playoffType,
-            },
-        })
-
-        await tx.setting.create({
-            data: {
-                tournamentId: turnament.uid,
-                defaultBestOf: 3,
-                groupBestOf: 3,
-                upperBestOf: 3,
-                lowerBestOf: 3,
-                grandFinalBestOf: 3,
-            },
-        })
-
-        io!.emit('tournament:created', turnament)
-        return turnament
-    })
+    io?.emit('tournament:created', tournament)
+    return tournament
 }
 
-export const updateTournamentService = async (data: IUpdateTournament, tourId: string) => {
-    const updatedData = await prisma.tournament.update({
-        where: {
-            uid: tourId,
-        },
-        data: {
-            ...data,
-        },
-    })
-    emitToTournament(tourId, 'tournament:update', updatedData)
-    return updatedData
+export const updateTournamentService = async (uid: string, data: Prisma.TournamentUpdateInput) => {
+    const tournament = await prisma.$transaction(async (tx) => {
+        const current = await tx.tournament.findUniqueOrThrow({
+            where: { uid },
+            include: { _count: { select: { groups: true, matches: true } } },
+        })
+        const startDate = data.startDate ?? current.startDate
+        const endDate = data.endDate === undefined ? current.endDate : data.endDate
+        if (startDate instanceof Date && endDate instanceof Date && endDate < startDate) {
+            throw new HttpError(StatusCode.BAD_REQUEST, 'Tanggal selesai mendahului tanggal mulai.')
+        }
+        const changesFormat = (data.stageType !== undefined && data.stageType !== current.stageType)
+            || (data.playoffType !== undefined && data.playoffType !== current.playoffType)
+        if (changesFormat && (current._count.groups || current._count.matches)) {
+            throw new HttpError(StatusCode.CONFLICT, 'Format tidak dapat diubah setelah grup atau jadwal dibuat.')
+        }
+        const updated = await tx.tournament.update({ where: { uid }, data })
+        return { previousImage: current.image, updated }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    emitToTournament(uid, 'tournament:update', tournament.updated)
+    return tournament
 }
 
 export const getAllTournamentService = async () => {
-    return await prisma.tournament.findMany({
-        select: {
-            uid: true,
-            name: true,
-            startDate: true,
-            endDate: true,
-        },
+    const tournaments = await prisma.tournament.findMany({
+        include: { _count: { select: { registrations: { where: { status: 'APPROVED' } } } } },
+        orderBy: [{ startDate: 'desc' }, { uid: 'asc' }],
     })
+    return tournaments.map(({ _count, ...tournament }) => ({ ...tournament, totalTeam: _count.registrations }))
 }
 
 export const getDetailTournamentBySlugService = async (slug: string) => {
-    return await prisma.tournament.findUnique({
-        where: {
-            slug: slug,
-        },
-        select: {
-            uid: true,
-            name: true,
-            description: true,
-            startDate: true,
-            endDate: true,
+    const tournament = await prisma.tournament.findUniqueOrThrow({
+        where: { slug },
+        include: {
             registrations: {
-                select: {
-                    uid: true,
-                    status: true,
-                    team: {
-                        select: {
-                            uid: true,
-                            name: true,
-                            logo: true,
-                        },
-                    },
-                },
+                select: { uid: true, status: true, team: { select: publicTeam } },
+                where: { status: 'APPROVED' },
             },
-            groups: {
-                select: {
-                    uid: true,
-                    name: true,
-                    teams: {
-                        select: {
-                            team: {
-                                select: {
-                                    name: true,
-                                },
-                            },
-                        },
-                    },
-                },
-            },
+            groups: { include: groupInclude, orderBy: { name: 'asc' } },
             settings: true,
-            brackets: true,
-            matches: true,
+            brackets: { orderBy: [{ type: 'asc' }, { round: 'asc' }] },
+            matches: { include: matchInclude, orderBy: [{ createdAt: 'asc' }, { uid: 'asc' }] },
         },
     })
+    const { brackets, matches: recordedMatches, ...detail } = tournament
+    const legacyResets = recordedMatches.filter((match) => isLegacyGrandFinalReset(match.bracket))
+    const legacyResetIds = new Set(legacyResets.map(({ uid }) => uid))
+    const matches = recordedMatches.filter(({ uid }) => !legacyResetIds.has(uid)).map((match) => presentMatch({
+        ...match,
+        nextMatchWinId: match.nextMatchWinId && legacyResetIds.has(match.nextMatchWinId) ? null : match.nextMatchWinId,
+        nextMatchLoseId: match.nextMatchLoseId && legacyResetIds.has(match.nextMatchLoseId) ? null : match.nextMatchLoseId,
+    }))
+    const archivedResetMatches = legacyResets.filter(({ status, rounds, Score, scoreA, scoreB, winnerId }) =>
+        status === 'ONGOING' || status === 'FINISHED' || Boolean(winnerId)
+        || scoreA > 0 || scoreB > 0 || rounds.length > 0 || Score.length > 0,
+    ).map(presentMatch)
+    return {
+        ...detail,
+        brackets: brackets.filter((bracket) => !isLegacyGrandFinalReset(bracket)),
+        matches,
+        archivedResetMatches,
+        ...getTournamentResults(detail, matches, archivedResetMatches),
+    }
 }
 
-export const deleteTournamentService = async (tourId: string) => {
-    const deleteData = await prisma.tournament.delete({
-        where: {
-            uid: tourId,
-        },
-    })
-    emitToTournament(tourId, 'tournament:delete', deleteData)
-    return deleteData
+export const deleteTournamentService = async (uid: string) => {
+    const tournament = await prisma.$transaction(async (tx) => {
+        const current = await tx.tournament.findUniqueOrThrow({
+            where: { uid },
+            include: { _count: { select: { registrations: true, groups: true, brackets: true, matches: true, certificates: true } } },
+        })
+        if (Object.values(current._count).some((count) => count > 0)) {
+            throw new HttpError(StatusCode.CONFLICT, 'Turnamen masih memiliki data operasional.')
+        }
+        await tx.setting.deleteMany({ where: { tournamentId: uid } })
+        return tx.tournament.delete({ where: { uid } })
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    emitToTournament(uid, 'tournament:delete', { uid })
+    return tournament
 }
 
-export const updateSettingService = async (tourId: string, data: IUpdateSetting) => {
-    const updateSetting = await prisma.setting.update({
-        where: {
-            tournamentId: tourId,
-        },
-        data: {
-            ...data,
-        },
-    })
-    emitToTournament(tourId, 'setting:update', updateSetting)
-    return updateSetting
+export const updateSettingService = async (tournamentId: string, data: Prisma.SettingUpdateInput) => {
+    const settings = await prisma.setting.update({ where: { tournamentId }, data })
+    emitToTournament(tournamentId, 'setting:update', settings)
+    return settings
 }

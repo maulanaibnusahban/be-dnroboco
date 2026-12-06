@@ -1,20 +1,12 @@
+import './env'
 import { PrismaClient } from '@prisma/client'
 
-const globalForPrisma = global as unknown as { prisma: PrismaClient }
+const prismaGlobal = globalThis as typeof globalThis & { prisma?: PrismaClient }
 
-export const prisma = globalForPrisma.prisma || new PrismaClient()
+export const prisma = prismaGlobal.prisma ?? new PrismaClient()
 
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma
+if (process.env.NODE_ENV !== 'production') prismaGlobal.prisma = prisma
 
-export const connectPrisma = async () => {
-    try {
-        await prisma.$connect()
-        console.log('✅ Prisma connected successfully!')
-    } catch (error) {
-        console.error('❌ Error connecting to Prisma:', error)
-    }
+export async function connectPrisma() {
+    await prisma.$connect()
 }
-
-process.on('beforeExit', async () => {
-    await prisma.$disconnect()
-})

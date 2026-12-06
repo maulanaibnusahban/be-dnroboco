@@ -1,7 +1,9 @@
 import { Request, Response } from 'express'
+import { z } from 'zod'
 import { sendResponse } from '../utils/func/res'
+import { HttpError } from '../utils/func/http-error'
 import { StatusCode } from '../utils/types/types'
-import { ICreateTournament, IUpdateSetting, IUpdateTournament } from '../utils/types/tour'
+import { cleanEventFile, eventFilePath, imageExtension, saveEventFile } from '../utils/event-files'
 import {
     createTournamentService,
     deleteTournamentService,
@@ -11,125 +13,100 @@ import {
     updateTournamentService,
 } from '../service/tournament.service'
 
+const EMPTY_DATE = z.literal('').transform(() => null)
+const tournamentInput = z.object({
+    name: z.string().trim().min(1).max(160),
+    slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(160),
+    description: z.string().trim().max(10_000).nullable().optional(),
+    location: z.string().trim().max(191).nullable().optional(),
+    startDate: z.iso.date().or(z.iso.datetime({ offset: true })).transform((value) => new Date(value)),
+    endDate: z.iso.date().or(z.iso.datetime({ offset: true })).transform((value) => new Date(value)).or(EMPTY_DATE).nullable().optional(),
+    stageType: z.enum(['SINGLE_STAGE', 'DOUBLE_STAGE', 'GROUP_STAGE']),
+    playoffType: z.enum(['SINGLE_ELIM', 'DOUBLE_ELIM']).or(z.literal('').transform(() => null)).nullable().optional(),
+})
+
+const bestOf = z.number().int().min(1).max(15).refine((value) => value % 2 === 1)
+const duration = z.number().positive().max(60)
+const settingsInput = z.object({
+    defaultBestOf: bestOf.optional(),
+    groupBestOf: bestOf.optional(),
+    upperBestOf: bestOf.optional(),
+    lowerBestOf: bestOf.optional(),
+    grandFinalBestOf: bestOf.optional(),
+    roundDurationSoccer: duration.optional(),
+    roundDurationSumo: duration.optional(),
+}).refine((fields) => Object.keys(fields).length > 0)
+
+const imagePrefix = '/api/tournament/images/'
+
+async function storeImage(file?: Express.Multer.File) {
+    if (!file) return undefined
+    return saveEventFile('tournaments', file.buffer, imageExtension(file.buffer))
+}
+
 export const createTournamentController = async (req: Request, res: Response) => {
+    const data = tournamentInput.parse(req.body?.data ?? req.body)
+    if (data.endDate && data.endDate < data.startDate) {
+        throw new HttpError(StatusCode.BAD_REQUEST, 'Tanggal selesai mendahului tanggal mulai.')
+    }
+    const filename = await storeImage(req.file)
     try {
-        const { data }: { data: ICreateTournament } = req.body
-
-        if (!data || !data.name || !data.slug || !data.startDate || !data.stageType) {
-            sendResponse(res, StatusCode.BAD_REQUEST, `Missing field : Name, Slug, StartDate, playoffType, stageType`)
-            return
-        }
-
-        const response = await createTournamentService(data)
-
-        if (!response) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Failed create tournament')
-            return
-        }
-
-        sendResponse(res, StatusCode.CREATED, 'Tournament created!', response)
+        const tournament = await createTournamentService({
+            ...data,
+            image: filename && imagePrefix + filename,
+            playoffType: data.stageType === 'GROUP_STAGE' ? null : data.playoffType ?? 'SINGLE_ELIM',
+        })
+        sendResponse(res, StatusCode.CREATED, 'Turnamen dibuat.', tournament)
     } catch (error) {
-        const errMessage = (error as Error).message
-        if (errMessage.includes('Tournament already exist')) {
-            sendResponse(res, StatusCode.CONFLICT, 'Tournament already exist', errMessage)
-            return
-        }
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error!')
-        console.log(error)
+        await cleanEventFile('tournaments', filename)
+        throw error
     }
 }
 
 export const getALlTournamentsController = async (_: Request, res: Response) => {
+    sendResponse(res, StatusCode.SUCCESS, 'Daftar turnamen.', await getAllTournamentService())
+}
+
+export const getDetailTournamentController = async (req: Request<{ slug: string }>, res: Response) => {
+    sendResponse(res, StatusCode.SUCCESS, 'Detail turnamen.', await getDetailTournamentBySlugService(req.params.slug))
+}
+
+export const updateTournamentController = async (req: Request<{ uid: string }>, res: Response) => {
+    const data = tournamentInput.partial().parse(req.body?.data ?? req.body ?? {})
+    if (!req.file && Object.keys(data).length === 0) {
+        throw new HttpError(StatusCode.BAD_REQUEST, 'Tidak ada data untuk diperbarui.')
+    }
+    const filename = await storeImage(req.file)
     try {
-        const data = await getAllTournamentService()
-        if (!data) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Failed get all tournaments')
-            return
+        const { previousImage, updated } = await updateTournamentService(req.params.uid, {
+            ...data,
+            image: filename && imagePrefix + filename,
+            playoffType: data.stageType === 'GROUP_STAGE' ? null : data.playoffType,
+        })
+        if (filename && previousImage?.startsWith(imagePrefix)) {
+            await cleanEventFile('tournaments', previousImage.slice(imagePrefix.length))
         }
-        sendResponse(res, StatusCode.SUCCESS, 'Succes get all tournaments', data)
+        sendResponse(res, StatusCode.SUCCESS, 'Turnamen diperbarui.', updated)
     } catch (error) {
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error!')
-        console.log(error)
+        await cleanEventFile('tournaments', filename)
+        throw error
     }
 }
 
-export const getDetailTournamentController = async (req: Request, res: Response) => {
-    try {
-        const { slug } = req.params
-
-        if (!slug) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Missing field slug')
-            return
-        }
-
-        const data = await getDetailTournamentBySlugService(slug)
-        if (!data) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Failed get detail tournament')
-            return
-        }
-        sendResponse(res, StatusCode.SUCCESS, 'Succes get detail tournaments', data)
-    } catch (error) {
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error')
-        console.log(error)
+export const deleteTournamentController = async (req: Request<{ uid: string }>, res: Response) => {
+    const tournament = await deleteTournamentService(req.params.uid)
+    if (tournament.image?.startsWith(imagePrefix)) {
+        await cleanEventFile('tournaments', tournament.image.slice(imagePrefix.length))
     }
+    sendResponse(res, StatusCode.SUCCESS, 'Turnamen dihapus.')
 }
 
-export const updateTournamentController = async (req: Request, res: Response) => {
-    try {
-        const { uid } = req.params
-        const { data }: { data: IUpdateTournament } = req.body
-
-        const response = await updateTournamentService(data, uid)
-        if (!response) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Failed update tournament!')
-            return
-        }
-        sendResponse(res, StatusCode.SUCCESS, 'Succes update tournament', response)
-    } catch (error) {
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error')
-        console.log(error)
-    }
+export const updateSettingsController = async (req: Request<{ tourId: string }>, res: Response) => {
+    const settings = settingsInput.parse(req.body?.data ?? req.body)
+    const updated = await updateSettingService(req.params.tourId, settings)
+    sendResponse(res, StatusCode.SUCCESS, 'Pengaturan turnamen diperbarui.', updated)
 }
 
-export const deleteTournamentController = async (req: Request, res: Response) => {
-    try {
-        const { uid } = req.params
-        if (!uid) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Missing uid tournament!')
-            return
-        }
-
-        const data = await deleteTournamentService(uid)
-
-        if (!data) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Failed delete tournament!')
-            return
-        }
-        sendResponse(res, StatusCode.SUCCESS, 'Succes delete tournament')
-    } catch (error) {
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error')
-        console.log(error)
-    }
-}
-
-export const updateSettingsController = async (req: Request, res: Response) => {
-    try {
-        const { tourId } = req.params
-        const { data }: { data: IUpdateSetting } = req.body
-
-        if (!tourId) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Missing tournament id')
-            return
-        }
-        if (!data) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Missing field data!')
-            return
-        }
-
-        const updated = await updateSettingService(tourId, data)
-        sendResponse(res, StatusCode.SUCCESS, 'Succes update data', updated)
-    } catch (error) {
-        console.log(error)
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal Server Error', error)
-    }
+export const serveTournamentImage = (req: Request<{ filename: string }>, res: Response) => {
+    res.sendFile(eventFilePath('tournaments', req.params.filename))
 }

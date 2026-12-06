@@ -1,4 +1,4 @@
-const BASE_URL = process.env.BASE_URL || 'https://be-roboco-production.up.railway.app/'
+import { config } from '../../config/env'
 
 export const templateResetPassword = (email: string, resetLink: string) =>
     `<!DOCTYPE html>
@@ -771,7 +771,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
             <!-- Logo Section -->
             <tr>
               <td align="center" class="mobile-padding" style="padding:40px 32px 20px;">
-                <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/logo_text.svg" 
+                <img src="${config.baseUrl}/public/logo_text.svg"
                      alt="DN ROBOCO Logo" 
                      style="width:200px; max-width:80%; height:auto; display:block; margin:0 auto;" />
               </td>
@@ -783,19 +783,19 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:384px;">
                   <tr>
                     <td align="center" width="33.33%" style="padding:0 8px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/plus.svg" 
+                      <img src="${config.baseUrl}/public/plus.svg"
                            alt="Plus" 
                            class="plus-icon"
                            style="width:30px; height:30px; display:block; margin:0 auto;" />
                     </td>
                     <td align="center" width="33.33%" style="padding:0 8px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/plus.svg" 
+                      <img src="${config.baseUrl}/public/plus.svg"
                            alt="Plus" 
                            class="plus-icon"
                            style="width:30px; height:30px; display:block; margin:0 auto;" />
                     </td>
                     <td align="center" width="33.33%" style="padding:0 8px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/plus.svg" 
+                      <img src="${config.baseUrl}/public/plus.svg"
                            alt="Plus" 
                            class="plus-icon"
                            style="width:30px; height:30px; display:block; margin:0 auto;" />
@@ -823,7 +823,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                   <tr>
                     <td align="center" class="qr-padding" style="background-color:#fbff00; padding:32px; border-radius:10px;">
-                      <img src="${BASE_URL}/qr/${qrCode}" 
+                      <img src="${qrCode}"
                            alt="QR Code" 
                            class="qr-code"
                            style="width:200px; height:200px; display:block; margin:0 auto;" />
@@ -842,19 +842,19 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:384px;">
                   <tr>
                     <td align="center" width="33.33%" style="padding:0 8px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/plus.svg" 
+                      <img src="${config.baseUrl}/public/plus.svg"
                            alt="Plus" 
                            class="plus-icon"
                            style="width:30px; height:30px; display:block; margin:0 auto;" />
                     </td>
                     <td align="center" width="33.33%" style="padding:0 8px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/plus.svg" 
+                      <img src="${config.baseUrl}/public/plus.svg"
                            alt="Plus" 
                            class="plus-icon"
                            style="width:30px; height:30px; display:block; margin:0 auto;" />
                     </td>
                     <td align="center" width="33.33%" style="padding:0 8px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/plus.svg" 
+                      <img src="${config.baseUrl}/public/plus.svg"
                            alt="Plus" 
                            class="plus-icon"
                            style="width:30px; height:30px; display:block; margin:0 auto;" />
@@ -873,7 +873,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                 <table role="presentation" class="contact-table" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:500px;">
                   <tr>
                     <td class="contact-cell" align="center" style="padding:10px 20px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/logo.svg" 
+                      <img src="${config.baseUrl}/public/logo.svg"
                            alt="Logo" 
                            style="width:60px; height:60px; display:block; margin:0 auto 12px;" />
                       <p style="font-family:'Plus Jakarta Sans',Arial,sans-serif; font-weight:bold; font-size:14px; margin:0 0 6px 0; color:#000000;">
@@ -887,7 +887,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                       </p>
                     </td>
                     <td class="contact-cell" align="center" style="padding:10px 20px;">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/logo.svg" 
+                      <img src="${config.baseUrl}/public/logo.svg"
                            alt="Logo" 
                            style="width:60px; height:60px; display:block; margin:0 auto 12px;" />
                       <p style="font-family:'Plus Jakarta Sans',Arial,sans-serif; font-weight:bold; font-size:14px; margin:0 0 6px 0; color:#000000;">
@@ -914,7 +914,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                       <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                         <tr>
                           <td style="padding:0 8px;">
-                            <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/arrow-right.svg" 
+                            <img src="${config.baseUrl}/public/arrow-right.svg"
                                  alt="Arrow" 
                                  class="footer-arrow"
                                  style="width:40px; height:40px; display:block; transform:rotate(180deg);" />
@@ -925,7 +925,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                             </p>
                           </td>
                           <td style="padding:0 8px;">
-                            <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/arrow-right.svg" 
+                            <img src="${config.baseUrl}/public/arrow-right.svg"
                                  alt="Arrow" 
                                  class="footer-arrow"
                                  style="width:40px; height:40px; display:block;" />
@@ -936,7 +936,7 @@ export const templateSendQr = async (qrCode: string, name: string, expiredAt: st
                   </tr>
                   <tr>
                     <td align="center">
-                      <img src="https://hyivuspmgvtunjrmykdp.supabase.co/storage/v1/object/public/email/footer_text.svg" 
+                      <img src="${config.baseUrl}/public/footer_text.svg"
                            alt="Footer Text" 
                            class="footer-text-img"
                            style="width:100%; max-width:300px; height:auto; display:block; margin:0 auto;" />

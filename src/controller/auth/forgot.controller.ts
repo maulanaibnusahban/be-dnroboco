@@ -1,25 +1,16 @@
-import { Request, Response } from 'express'
-import { sendResponse } from '../../utils/func/res'
+import { RequestHandler } from 'express'
+import { z } from 'zod'
 import { forgotPasswordService } from '../../service/auth.service'
+import { HttpError } from '../../utils/func/http-error'
+import { sendResponse } from '../../utils/func/res'
+import { StatusCode } from '../../utils/types/types'
 
-export const forgotPasswordController = async (req: Request, res: Response) => {
-    try {
-        const { email } = req.body
+const forgotRequest = z.object({ email: z.email().max(191).transform((email) => email.toLowerCase()) })
 
-        if (!email) {
-            sendResponse(res, 400, 'Mohon lengkapi data yang ada!')
-            return
-        }
+export const forgotPasswordController: RequestHandler = async (req, res) => {
+    const parsed = forgotRequest.safeParse(req.body)
+    if (!parsed.success) throw new HttpError(StatusCode.BAD_REQUEST, 'Isi alamat email yang valid.')
 
-        await forgotPasswordService(email)
-        sendResponse(res, 200, 'Forgot password berhasil dikirim ke email!')
-    } catch (error) {
-        const errMessage = (error as Error).message || 'Internal Server Error!'
-        if (errMessage.includes('User not found!')) {
-            sendResponse(res, 404, 'User tidak dengan email tersebut tidak ditemukan!')
-            return
-        }
-        console.log('Error : ', errMessage)
-        sendResponse(res, 500, 'Internal Server Error!')
-    }
+    await forgotPasswordService(parsed.data.email)
+    sendResponse(res, StatusCode.SUCCESS, 'Jika akun tersedia, tautan reset akan dikirim ke email.')
 }

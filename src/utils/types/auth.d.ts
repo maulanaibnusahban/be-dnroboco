@@ -1,7 +1,10 @@
+import { UserRole } from '@prisma/client'
+
 export interface IRegisterUserInput {
     email: string
     name: string
     password: string
+    role: UserRole
 }
 
 export interface ILoginUserInput {

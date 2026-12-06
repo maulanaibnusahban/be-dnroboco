@@ -3,6 +3,7 @@ import participantRoutes from '../routes/team.routes'
 import tournamentRoutes from './tour.routes'
 import groupRoutes from '../routes/group.routes'
 import matchRoutes from '../routes/match.routes'
+import operationsRoutes from './operations.routes'
 
 export const routes = [
     {
@@ -28,6 +29,11 @@ export const routes = [
     {
         path: '/matches',
         router: matchRoutes,
+        middleware: [],
+    },
+    {
+        path: '/operations',
+        router: operationsRoutes,
         middleware: [],
     },
 ]

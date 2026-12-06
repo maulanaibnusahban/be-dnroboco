@@ -1,44 +1,23 @@
 import { prisma } from '../../config/prisma'
 import { hashPassword } from '../../utils/func/global'
+import { HttpError } from '../../utils/func/http-error'
 import { IRegisterUserInput } from '../../utils/types/auth'
+import { StatusCode } from '../../utils/types/types'
 
-export const getUserByEmail = async (email: string) => {
-    return await prisma.user.findUnique({
-        where: {
-            email: email,
-        },
-    })
-}
+export const getUserByEmail = (email: string) => prisma.user.findUnique({
+    where: { email },
+    select: { uid: true, email: true, name: true, role: true, password: true },
+})
 
-export const createUser = async (data: IRegisterUserInput) => {
-    const hashedPassword = await hashPassword(data.password)
-    return await prisma.user.create({
-        data: {
-            ...data,
-            password: hashedPassword,
-        },
-    })
-}
+export async function createUser(data: IRegisterUserInput) {
+    const password = await hashPassword(data.password)
+    return prisma.$transaction(async (tx) => {
+        const team = await tx.team.findUnique({ where: { email: data.email }, select: { uid: true } })
+        if (team) throw new HttpError(StatusCode.CONFLICT, 'Email sudah digunakan.')
 
-export const updateResetTokenUser = async (email: string, ResetToken: string | null) => {
-    return await prisma.user.update({
-        where: {
-            email,
-        },
-        data: {
-            resetToken: ResetToken,
-        },
-    })
-}
-
-export const updatePasswordUser = async (email: string, newPassword: string) => {
-    const pass = await hashPassword(newPassword)
-    return await prisma.user.update({
-        where: {
-            email,
-        },
-        data: {
-            password: pass,
-        },
-    })
+        return tx.user.create({
+            data: { email: data.email, name: data.name, role: data.role, password },
+            select: { uid: true, email: true, name: true, role: true },
+        })
+    }, { isolationLevel: 'Serializable' })
 }

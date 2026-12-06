@@ -1,31 +1,31 @@
-import { Request, Response } from 'express'
-import { sendResponse } from '../../utils/func/res'
+import { RequestHandler } from 'express'
+import { UserRole } from '@prisma/client'
+import { z } from 'zod'
+import { prisma } from '../../config/prisma'
 import { registerService } from '../../service/auth.service'
+import { HttpError } from '../../utils/func/http-error'
+import { sendResponse } from '../../utils/func/res'
 import { StatusCode } from '../../utils/types/types'
-import { IRegisterUserInput } from '../../utils/types/auth'
 
-export const registerUserController = async (req: Request, res: Response) => {
-    try {
-        const body: IRegisterUserInput = req.body
+const account = z.object({
+    email: z.email().max(191).transform((email) => email.toLowerCase()),
+    name: z.string().trim().min(1).max(191),
+    password: z.string().min(8).refine((password) => Buffer.byteLength(password) <= 72),
+    role: z.enum(UserRole).default(UserRole.PENDAF),
+})
 
-        if (!body.email || !body.password) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Mohon lengkapi data diatas!')
-            return
-        }
+export const registerUserController: RequestHandler = async (req, res) => {
+    const parsed = account.safeParse(req.body)
+    if (!parsed.success) throw new HttpError(StatusCode.BAD_REQUEST, 'Isi nama, email, peran, dan password yang valid.')
 
-        await registerService(body)
-        sendResponse(res, StatusCode.CREATED, 'Register user berhasil!')
-    } catch (error) {
-        const errMessage = (error as Error).message || 'Internal Server Error'
-        if (errMessage.includes('User already exist!')) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'User dengan email ini telah terdaftar, gunakan email atau nomor lain untuk registrasi!')
-            return
-        }
-        if (errMessage.includes('No file Provided')) {
-            sendResponse(res, StatusCode.BAD_REQUEST, 'Not found file please check ur file!')
-            return
-        }
-        sendResponse(res, StatusCode.INTERNAL_ERROR, 'Internal server Error')
-        console.error('Internal server Error ', error)
-    }
+    const user = await registerService(parsed.data)
+    sendResponse(res, StatusCode.CREATED, 'Akun staf dibuat.', user)
+}
+
+export const listUsersController: RequestHandler = async (_req, res) => {
+    const users = await prisma.user.findMany({
+        select: { uid: true, email: true, name: true, role: true },
+        orderBy: [{ name: 'asc' }, { uid: 'asc' }],
+    })
+    sendResponse(res, StatusCode.SUCCESS, 'Daftar staf.', users)
 }

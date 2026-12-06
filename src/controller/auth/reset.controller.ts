@@ -1,37 +1,22 @@
-import { Request, Response } from 'express'
-import { sendResponse } from '../../utils/func/res'
+import { RequestHandler } from 'express'
+import { z } from 'zod'
 import { resetPasswordService } from '../../service/auth.service'
+import { HttpError } from '../../utils/func/http-error'
+import { sendResponse } from '../../utils/func/res'
+import { StatusCode } from '../../utils/types/types'
 
-export const resetPasswordController = async (req: Request, res: Response) => {
-    const { newPassword, token } = req.body
+const resetRequest = z.object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    newPassword: z.string().min(8).refine((password) => Buffer.byteLength(password) <= 72),
+})
 
-    try {
-        if (!token) {
-            sendResponse(res, 400, 'Token tidak ada atau tidak valid!')
-            return
-        }
+export const resetPasswordController: RequestHandler = async (req, res) => {
+    const parsed = resetRequest.safeParse({
+        token: req.body?.token ?? req.query.token,
+        newPassword: req.body?.newPassword,
+    })
+    if (!parsed.success) throw new HttpError(StatusCode.BAD_REQUEST, 'Isi token dan password baru yang valid.')
 
-        if (!newPassword) {
-            sendResponse(res, 400, 'Password baru tidak boleh kosong!')
-            return
-        }
-
-        await resetPasswordService(newPassword, token as string)
-        sendResponse(res, 200, 'Password berhasil di Reset!')
-    } catch (error) {
-        const errMessage = (error as Error).message || 'Internal Server Error!'
-        if (errMessage.includes('Token tidak valid atau kadaluarsa')) {
-            sendResponse(res, 401, 'Token tidak valid atau kadaluarsa!')
-            return
-        } else if (errMessage.includes('token expired')) {
-            sendResponse(res, 401, 'Token kadaluarsa!')
-            return
-        } else if (errMessage.includes('invalid token')) {
-            sendResponse(res, 400, 'Invalid token!')
-            return
-        }
-        console.error('Error reset : ', error)
-        sendResponse(res, 500, 'Internal Server Error!')
-        return
-    }
+    await resetPasswordService(parsed.data.newPassword, parsed.data.token)
+    sendResponse(res, StatusCode.SUCCESS, 'Password berhasil diperbarui.')
 }

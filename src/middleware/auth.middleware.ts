@@ -1,48 +1,59 @@
-import { NextFunction, Request, Response } from 'express'
-
-import jwt from 'jsonwebtoken'
+import { RequestHandler } from 'express'
 import { sendResponse } from '../utils/func/res'
 import { verifyToken } from '../utils/func/jwt'
-import { ITokenPayload } from '../utils/types/types'
+import { ITokenPayload, Role, StatusCode } from '../utils/types/types'
+import { prisma } from '../config/prisma'
 
-declare module 'express' {
-    interface Request {
-        user?: ITokenPayload
+declare global {
+    namespace Express {
+        interface Request {
+            user?: ITokenPayload
+        }
     }
 }
 
-const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
-    const authHeader = req.header('Authorization')
-    const header = req.headers.authorization
-
-    if (!authHeader || !authHeader.startsWith('Bearer ') || !header) {
-        sendResponse(res, 401, 'Unauthorized: Token is required or invalid format')
-        return
-    }
-
-    const token = authHeader.replace('Bearer ', '')
-
-    try {
-        const decoded = verifyToken(token)
-        if (!decoded) {
-            sendResponse(res, 401, 'Unauthorized: token invalid')
+export function requireRoles(...roles: Role[]): RequestHandler {
+    return async (req, res, next) => {
+        const token = req.get('authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1]
+        if (!token) {
+            sendResponse(res, StatusCode.UNAUTHORIZED, 'Access token is required')
             return
         }
-        req.user = decoded
-        next()
-    } catch (err) {
-        console.log('Invalid or expired token:', err)
-        if (err instanceof jwt.TokenExpiredError) {
-            sendResponse(res, 401, 'Unauthorized: token expired')
-            return
-        } else if (err instanceof jwt.JsonWebTokenError) {
-            sendResponse(res, 401, 'Unauthorized: token invalid')
+
+        let user: ITokenPayload
+        try {
+            user = verifyToken(token)
+        } catch {
+            sendResponse(res, StatusCode.UNAUTHORIZED, 'Access token is invalid or expired')
             return
         }
-        sendResponse(res, 401, 'Unauthorized: token expired')
-        next(err)
-        return
+
+        try {
+            if (user.role === 'PARTICIPANT') {
+                const team = await prisma.team.findUnique({ where: { uid: user.uid }, select: { uid: true } })
+                if (!team) {
+                    sendResponse(res, StatusCode.UNAUTHORIZED, 'Account is no longer available')
+                    return
+                }
+            } else {
+                const staff = await prisma.user.findUnique({ where: { uid: user.uid }, select: { role: true } })
+                if (!staff) {
+                    sendResponse(res, StatusCode.UNAUTHORIZED, 'Account is no longer available')
+                    return
+                }
+                user.role = staff.role
+            }
+
+            if (roles.length && !roles.includes(user.role)) {
+                sendResponse(res, StatusCode.FORBIDDEN, 'You do not have permission to access this resource')
+                return
+            }
+            req.user = user
+            next()
+        } catch (error) {
+            next(error)
+        }
     }
 }
 
-export default authMiddleware
+export default requireRoles()

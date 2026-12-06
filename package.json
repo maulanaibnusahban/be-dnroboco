@@ -11,7 +11,12 @@
         "build": "npx tsc",
         "start": "npm run build && node dist/index.js",
         "prisma:generate": "prisma generate",
-        "prisma:migrate": "prisma migrate dev"
+        "prisma:migrate": "prisma migrate deploy",
+        "db:seed": "node prisma/seed.cjs",
+        "typecheck": "tsc --noEmit",
+        "test:auth": "node --env-file=.env tests/auth-workflow.test.cjs",
+        "test:team": "node --env-file=.env tests/team-workflow.test.cjs",
+        "test:recovery": "node tests/recovery-smoke.mjs"
     },
     "dependencies": {
         "@prisma/client": "^6.19.0",
